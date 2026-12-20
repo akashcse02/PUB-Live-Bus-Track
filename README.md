@@ -1,42 +1,148 @@
-# PUB Bus Track — GPS + SIM + MongoDB
+<h1 align="center">PUB Bus Track</h1>
+<p align="center">Live university bus tracking with onboard GPS, mobile data and MongoDB</p>
 
-A full university bus tracking system using a dedicated GPS/GSM device installed on each bus. The device has its own SIM/mobile data connection and sends coordinates to a Node.js + Express API. MongoDB stores the live position and GPS history. Authenticated students, teachers, drivers and admins can use the web app.
+<!-- Replace screenshots/hero.png with a wide screenshot of the homepage. -->
+<img src="Screenshot 2026-09-30 124509.png" width="100%" alt="PUB Bus Track homepage">
 
-## Architecture
+<p align="center">
+  <a href="#live-bus-tracking">Live map</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#local-setup">Setup</a> ·
+  <a href="#gps-device-api">Device API</a> ·
+  <a href="#api-reference">API reference</a>
+</p>
 
-```text
-GPS/GSM device installed in bus
-        |
-        | SIM/mobile internet
-        v
-HTTPS POST /api/device/gps
-        |
-        v
-Node.js + Express
-        |
-        +----> MongoDB: buses
-        +----> MongoDB: trips
-        +----> MongoDB: gpspoints
-        |
-        v
-Authenticated React web app
-        |
-        +---- Student / Teacher: Live Map
-        +---- Driver: trip controls
-        +---- Admin: fleet, routes, buses, issues, configuration
+## Live bus tracking
+
+Students and teachers can sign in to see the latest bus positions, routes and stops on an OpenStreetMap map. The browser checks for updates every three seconds. Each bus sends its location through its own SIM, so tracking works independently of the driver's phone.
+
+<img src="Screenshot 2026-10-01 115800.png" width="100%" alt="Live bus positions, routes and stops">
+
+## Screenshots
+
+<!-- Replace the PNG files in screenshots/ with your own captures. Keep the exact lowercase filenames. Use demo data and hide private details. -->
+
+| Sign in | Email verification |
+| :---: | :---: |
+| ![Sign-in page](Screenshot 2026-10-01 104348.png) | ![Six-digit verification code screen](screenshots/verify-email.png) |
+| **Student dashboard** | **Teacher dashboard** |
+| ![Student dashboard](screenshots/student.png) | ![Teacher dashboard](screenshots/teacher.png) |
+| **Driver trip controls** | **Admin dashboard** |
+| ![Driver trip controls](screenshots/driver.png) | ![Admin dashboard](screenshots/admin.png) |
+| **Fleet management** | **Routes and stops** |
+| ![Bus management](screenshots/buses.png) | ![Route management](screenshots/routes.png) |
+| **Reported issues** | **Configuration** |
+| ![Issue management](screenshots/issues.png) | ![System settings](screenshots/settings.png) |
+
+## User roles
+
+| Role | Main tasks |
+| --- | --- |
+| Student or teacher | Find a bus on the live map and check its route and stops. |
+| Driver | Start trips, update trip status and occupancy, and send an SOS alert. |
+| Admin | Manage buses, routes, issues and system settings. |
+
+Open dashboards and live maps automatically refresh when an admin changes bus, route or configuration data.
+
+## How tracking works
+
+```mermaid
+flowchart TD
+    GPS["Onboard GPS tracker"] -->|HTTPS over mobile data| API["Node.js and Express"]
+    API -->|Latest position| B["MongoDB · buses"]
+    API -->|Active trip| T["MongoDB · trips"]
+    API -->|Location history| P["MongoDB · gpspoints"]
+    UI["React live map"] -->|Authenticated request every 3 seconds| API
+    API -->|Latest positions and route data| UI
 ```
+
+The API authenticates each device. If its bus has an assigned route and no active trip, the server starts one automatically. It updates the bus position and saves the GPS reading for trip history.
+
+## Local setup
+
+Install Node.js and npm, then start MongoDB locally or supply a MongoDB connection string. Run each terminal's commands from the repository root.
+
+### 1. Configure the backend
+
+```bash
+cd backend
+npm install
+```
+
+Copy `backend/.env.example` to `backend/.env` and set these values. Replace the JWT placeholder with a long random secret.
+
+```dotenv
+MONGODB_URI=mongodb://127.0.0.1:27017/pub_bus_track
+JWT_SECRET=replace_with_a_long_random_secret
+PORT=5000
+CLIENT_URL=http://localhost:5173
+FRONTEND_URL=http://localhost:5173
+RESEND_API_KEY=
+EMAIL_FROM=PUB Bus Track <onboarding@resend.dev>
+```
+
+### 2. Seed the database and start the API
+
+In the same backend terminal, run the seed command for initial setup.
+
+```bash
+npm run seed
+npm run dev
+```
+
+The seed creates ten buses with device IDs from `GPS-PUB-01` through `GPS-PUB-10`. **Save each token privately when it appears.** The seed prints each generated token once.
+
+Check [API health](http://localhost:5000/api/health).
+
+### 3. Start the frontend
+
+Open a second terminal.
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open [PUB Bus Track](http://localhost:5173). To override the API address, add this line to `frontend/.env` before starting Vite.
+
+```dotenv
+VITE_API_URL=http://localhost:5000/api
+```
+
+The core live map uses OpenStreetMap tiles and needs no Google Maps API key.
+
+### 4. Verify a new account
+
+Sign up and enter the six-digit code at `/verify-email`. The account starts with `email_verified=false`. Successful verification sets it to `true`, issues a JWT session and opens the dashboard.
+
+During local development, leave `RESEND_API_KEY` empty to read the code in the backend terminal. For production, configure the Resend HTTP API with a real key and a sender on your verified domain.
+
+```dotenv
+RESEND_API_KEY=re_replace_with_your_key
+EMAIL_FROM=PUB Bus Track <no-reply@your-verified-domain.com>
+```
+
+## GPS simulator
+
+With the API running, open a third terminal. In PowerShell, select a seeded device and enter its matching token when prompted.
+
+```powershell
+cd backend
+$env:DEVICE_ID = "GPS-PUB-01"
+$env:DEVICE_TOKEN = Read-Host "Enter the device token"
+npm run simulate:gps
+```
+
+If the device credentials are already configured, run `npm run simulate:gps` from `backend/`. Sign in and open the live map to check for position updates. If a trip does not start, check the bus's route assignment.
 
 ## GPS device API
 
+Use `Content-Type: application/json` for both requests. Replace the sample credentials and send the actual GPS fix time in UTC.
+
 ### POST /api/device/gps
 
-Headers:
-
-```text
-Content-Type: application/json
-```
-
-Body:
+Send a position whenever the tracker obtains a new fix.
 
 ```json
 {
@@ -52,9 +158,9 @@ Body:
 }
 ```
 
-When the device is authenticated and its bus has a route, the server automatically creates an active trip if one does not exist, updates the latest bus position, and stores the GPS point in MongoDB.
-
 ### POST /api/device/heartbeat
+
+Send a heartbeat when mobile data is available but the tracker has no new GPS fix.
 
 ```json
 {
@@ -63,164 +169,33 @@ When the device is authenticated and its bus has a route, the server automatical
 }
 ```
 
-Use heartbeat when the device has mobile internet but does not have a new GPS fix.
+## API reference
 
-## Email verification
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| GET | `/api/health` | Check API availability |
+| POST | `/api/auth/signup` | Register an account |
+| POST | `/api/auth/verify-email` | Verify a code |
+| POST | `/api/auth/resend-verification` | Request another code |
+| POST | `/api/auth/login` | Sign in |
+| GET | `/api/auth/session` | Check the current session |
+| GET | `/api/tracking/live` | Read live tracking data |
+| POST | `/api/tracking/start` | Start a trip |
+| PATCH | `/api/tracking/:tripId/location` | Update trip location |
+| PATCH | `/api/tracking/:tripId/status` | Change trip status |
+| PATCH | `/api/tracking/:tripId/occupancy` | Update occupancy |
+| POST | `/api/tracking/sos` | Send an SOS alert |
+| GET | `/api/tracking/bus/:busId/history` | Retrieve bus GPS history |
+| POST | `/api/device/gps` | Submit a GPS fix |
+| POST | `/api/device/heartbeat` | Report device connectivity |
+| PUT | `/api/admin/routes/sync` | Synchronize routes |
 
-New users must verify their email with a 6-digit code before login.
+## Hardware and deployment
 
-Flow:
+Each bus needs a GNSS/GPS receiver, a GSM/4G module with a data SIM, a tracker board or microcontroller and a protected vehicle power supply.
 
-```text
-Sign Up
-  -> MongoDB user created as email_verified=false
-  -> 6-digit code generated
-  -> code sent to user's email
-  -> /verify-email
-  -> code verified
-  -> email_verified=true
-  -> JWT session issued
-  -> dashboard
-```
-
-The project uses the Resend HTTP API so no SMTP library is required.
-
-Backend `.env`:
-
-```env
-RESEND_API_KEY=re_xxxxxxxxx
-EMAIL_FROM=PUB Bus Track <no-reply@your-verified-domain.com>
-```
-
-For a real deployment, verify your sending domain in Resend and use that domain in `EMAIL_FROM`.
-
-If `RESEND_API_KEY` is empty during local development, the server logs the verification code in the backend terminal so development can continue without crashing. Production requires a real email provider.
-
-## Local setup
-
-### 1. Backend
-
-```bash
-cd backend
-npm install
-```
-
-Create `backend/.env` from `.env.example` and set at least:
-
-```env
-MONGODB_URI=mongodb://127.0.0.1:27017/pub_bus_track
-JWT_SECRET=replace_with_a_long_random_secret
-PORT=5000
-CLIENT_URL=http://localhost:5173
-FRONTEND_URL=http://localhost:5173
-RESEND_API_KEY=
-EMAIL_FROM=PUB Bus Track <onboarding@resend.dev>
-```
-
-Then:
-
-```bash
-npm run seed
-npm run dev
-```
-
-### 2. Frontend
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-Optional frontend environment:
-
-```env
-VITE_API_URL=http://localhost:5000/api
-```
-
-## Seeded GPS devices
-
-The seed creates 10 buses with device IDs such as:
-
-```text
-GPS-PUB-01
-GPS-PUB-02
-...
-GPS-PUB-10
-```
-
-Secure device tokens are generated during seeding and printed once in the backend terminal. Store the token in the physical device configuration. Do not expose it in the frontend or GitHub.
-
-## GPS simulator
-
-To test without hardware:
-
-```bash
-cd backend
-npm run simulate:gps
-```
-
-Or:
-
-```powershell
-$env:DEVICE_ID="GPS-PUB-01"
-$env:DEVICE_TOKEN="TOKEN_FROM_SEED"
-npm run simulate:gps
-```
-
-The simulator sends GPS packets to the Express API.
-
-## Hardware
-
-A typical bus unit is:
-
-```text
-GNSS/GPS module
-      +
-GSM/4G module with SIM
-      +
-Microcontroller / tracker board
-      +
-Vehicle power supply + protection
-```
-
-The tracker should send HTTPS JSON to the deployed backend. Do not point a real bus device to `localhost` because `localhost` means the tracker itself, not the development PC.
-
-## Live map
-
-The live page is protected by authentication. After login, the browser polls the Express live endpoint every 3 seconds and displays the latest MongoDB location. Route and stop data also come from MongoDB.
-
-The map uses OpenStreetMap tiles and does not require a Google Maps API key for the core live-tracking screen.
-
-## Admin auto-update
-
-Admin route, bus and configuration changes are stored in MongoDB. Open dashboard/live pages refresh their data automatically, so changes appear without manually reloading the browser.
-
-## Main API endpoints
-
-```text
-GET  /api/health
-POST /api/auth/signup
-POST /api/auth/verify-email
-POST /api/auth/resend-verification
-POST /api/auth/login
-GET  /api/auth/session
-GET  /api/tracking/live
-POST /api/tracking/start
-PATCH /api/tracking/:tripId/location
-PATCH /api/tracking/:tripId/status
-PATCH /api/tracking/:tripId/occupancy
-POST /api/tracking/sos
-POST /api/device/gps
-POST /api/device/heartbeat
-PUT  /api/admin/routes/sync
-GET  /api/tracking/bus/:busId/history
-```
-
-## Important security rules
-
-- Keep GPS device tokens private.
-- Use HTTPS for a deployed GPS API.
-- Use a strong JWT secret.
-- Use a verified email sender domain in production.
-- Do not put MongoDB credentials, Resend keys or GPS device tokens in frontend code.
+- Configure the tracker with the deployed API's HTTPS address. On the tracker, `localhost` points to the device itself.
+- Store each device token in its matching tracker configuration.
+- Keep real `.env` files, seed output, MongoDB credentials, JWT secrets, Resend keys and device tokens out of Git and frontend bundles.
+- Use a strong JWT secret and a verified production email sender.
+- Review screenshots for personal information, private locations and credentials before publishing.
